@@ -1,0 +1,3 @@
+<resources>
+    <string name="service_description">Detects the Reels / Shorts screens in Instagram and YouTube (incl. Vanced/ReVanced), can press Back to leave them, counts how many you watch and shows a small counter overlay. Reads screen content only for this; nothing is stored off-device or sent anywhere.</string>
+</resources>
