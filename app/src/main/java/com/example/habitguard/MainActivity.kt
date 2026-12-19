@@ -2,6 +2,7 @@ package com.example.habitguard
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -87,6 +88,12 @@ class MainActivity : ComponentActivity() {
         )
         setContent { MaterialTheme(colorScheme = Scheme) { App() } }
     }
+}
+
+fun openUrl(c: Context, url: String) {
+    try {
+        c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {}
 }
 
 fun serviceEnabled(c: Context): Boolean {
@@ -707,8 +714,49 @@ fun FocusScreen() {
                 ) { Txt("Copy debug info", TextHi, 13, FontWeight.Bold) }
             }
         }
+
+        Spacer(Modifier.height(16.dp))
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(Violet, Violet2))),
+                    contentAlignment = Alignment.Center
+                ) { Txt("🛡️", size = 22) }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Txt("HabitGuard", TextHi, 17, FontWeight.Bold)
+                    Txt("Version 1.0 · made by 1sttwwh", TextLo, 12)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row {
+                LinkButton("GitHub", Modifier.weight(1f)) {
+                    openUrl(c, "https://github.com/1sttwwh/Habit-Guard")
+                }
+                Spacer(Modifier.width(10.dp))
+                LinkButton("Instagram", Modifier.weight(1f)) {
+                    openUrl(c, "https://www.instagram.com/1sttwwh/")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Txt(
+                "Not affiliated with Instagram, Meta or YouTube/Google. Everything runs on your device.",
+                TextLo, 11
+            )
+        }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+@Composable
+private fun LinkButton(label: String, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier.clip(shape).background(CardHi).border(1.dp, Stroke1, shape)
+            .clickable { onClick() }.padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) { Txt(label, TextHi, 14, FontWeight.Bold) }
 }
 
 @Composable
