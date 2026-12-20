@@ -110,4 +110,7 @@ object Store {
     fun overlayX(c: Context) = p(c).getInt("ovx", -1)
     fun overlayY(c: Context) = p(c).getInt("ovy", -1)
     fun setOverlayPos(c: Context, x: Int, y: Int) = p(c).edit().putInt("ovx", x).putInt("ovy", y).apply()
+
+    fun setScrollLog(c: Context, text: String) = p(c).edit().putString("scrolllog", text).apply()
+    fun scrollLog(c: Context): String = p(c).getString("scrolllog", "(no scroll events yet)")!!
 }

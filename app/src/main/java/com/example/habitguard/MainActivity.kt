@@ -701,7 +701,7 @@ fun FocusScreen() {
             }
             if (showDebug) {
                 val ovStatus = Store.overlayStatus(c)
-                val debug = Store.debug(c)
+                val debug = Store.debug(c) + "\n\nLast scroll events:\n" + Store.scrollLog(c)
                 Spacer(Modifier.height(10.dp))
                 Txt(ovStatus, Amber, 12)
                 Spacer(Modifier.height(8.dp))

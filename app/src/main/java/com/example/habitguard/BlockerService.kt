@@ -48,6 +48,18 @@ class BlockerService : AccessibilityService() {
     private var lastProcess = 0L
     private var blockedAt = 0L
     private var testUntil = 0L
+    private var lastReelsSeen = 0L        // last time the player was seen on screen
+    private var lastVisitEndAt = 0L
+    private var visitStartAt = 0L
+    private var lastIndex = -1            // pager page index of the reel being watched
+    private var lastCountAt = 0L
+    private var lastLogAt = 0L
+    private val scrollLog = ArrayDeque<String>()
+    // scroll events only count if they come from the reel pager, not comments / carousels
+    private val pagerKeywords = listOf(
+        "clips_viewer", "view_pager", "clips_swipe", "reel_recycler",
+        "reel_player", "shorts_player", "reel_watch"
+    )
 
     private var overlay: View? = null
     private var overlayTime: TextView? = null
@@ -166,6 +178,7 @@ class BlockerService : AccessibilityService() {
         val onReels = detectOnReels(root, pkg)
         val now = System.currentTimeMillis()
         if (onReels) {
+            lastReelsSeen = now
             if (!inReels) {
                 startVisit(pkg, root, now)
             } else if (!watching) {
@@ -177,15 +190,24 @@ class BlockerService : AccessibilityService() {
                     performGlobalAction(GLOBAL_ACTION_BACK)
                 }
             }
-        } else if (inReels) {
-            inReels = false
-            watching = false
+        } else if (inReels && (!watching || now - lastReelsSeen > 2000)) {
+            endVisit(now)
         }
+    }
+
+    private fun endVisit(now: Long) {
+        inReels = false
+        watching = false
+        lastVisitEndAt = now
+        lastIndex = -1
     }
 
     private fun startVisit(pkg: String, root: AccessibilityNodeInfo, now: Long) {
         val isIg = isInstagram(pkg)
         inReels = true
+        lastIndex = -1
+        visitStartAt = now
+        lastReelsSeen = now
         kind = if (isIg) "reels" else "shorts"
 
         val dmRecent = isIg && now - lastDmSeenAt < 2500
@@ -206,7 +228,44 @@ class BlockerService : AccessibilityService() {
             performGlobalAction(GLOBAL_ACTION_BACK)
         } else {
             watching = true
-            Store.addCount(this, kind)
+            // a visit that starts right after the previous one is a flicker, not a new reel
+            if (now - lastVisitEndAt > 5000) countReel(now)
+        }
+    }
+
+    private fun countReel(now: Long) {
+        lastCountAt = now
+        Store.addCount(this, kind)
+    }
+
+    /** Counts one reel per real page change of the reel pager. */
+    private fun countSwipe(event: AccessibilityEvent, now: Long) {
+        val id = try { event.source?.viewIdResourceName ?: "" } catch (_: Exception) { "" }
+        val cls = event.className?.toString() ?: ""
+        val fromPager = pagerKeywords.any { id.contains(it) } || cls.contains("ViewPager")
+        val idx = event.fromIndex
+        var counted = false
+
+        if (fromPager && now - lastCountAt > 500) {
+            if (idx >= 0) {
+                if (lastIndex == -1) {
+                    lastIndex = idx
+                    if (now - visitStartAt > 800) { countReel(now); counted = true }
+                } else if (idx != lastIndex) {
+                    lastIndex = idx
+                    countReel(now); counted = true
+                }
+            } else if (now - lastCountAt > 1200) {
+                countReel(now); counted = true
+            }
+        }
+
+        if (now - lastLogAt > 300 || counted) {
+            lastLogAt = now
+            scrollLog.addLast("id=${id.substringAfter(":id/")} cls=${cls.substringAfterLast('.')} " +
+                "from=$idx to=${event.toIndex} n=${event.itemCount} pager=$fromPager counted=$counted")
+            while (scrollLog.size > 8) scrollLog.removeFirst()
+            Store.setScrollLog(this, scrollLog.joinToString("\n"))
         }
     }
 
@@ -229,15 +288,14 @@ class BlockerService : AccessibilityService() {
         val onReels = detectOnReels(root, pkg)
 
         if (onReels) {
+            lastReelsSeen = now
             if (!inReels) {
                 startVisit(pkg, root, now)
-            } else if (watching && type == AccessibilityEvent.TYPE_VIEW_SCROLLED &&
-                now - lastScroll > 600) {
-                lastScroll = now                       // swiped to the next reel / short
-                Store.addCount(this, kind)
+            } else if (watching && type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                countSwipe(event, now)                 // swiped to the next reel / short
             }
         } else {
-            if (inReels) { inReels = false; watching = false }
+            if (inReels && (!watching || now - lastReelsSeen > 2000)) endVisit(now)
             if (isIg) {
                 val ids = LinkedHashSet<String>()
                 collect(root, ids, 0)
