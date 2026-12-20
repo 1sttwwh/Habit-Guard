@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -51,7 +52,15 @@ class BlockerService : AccessibilityService() {
     private var lastReelsSeen = 0L        // last time the player was seen on screen
     private var lastVisitEndAt = 0L
     private var visitStartAt = 0L
-    private var lastIndex = -1            // pager page index of the reel being watched
+    // "new reels only": highest pager index reached. Going back and forth over reels
+    // you've already seen never counts again.
+    private var maxIndex = -1
+    private var lastItemCount = -1
+    // fallback when the app doesn't report page indexes: net swipe distance
+    private var vpos = 0
+    private var vmax = 0
+    private var gestureDelta = 0
+    private var gestureAt = 0L
     private var lastCountAt = 0L
     private var lastLogAt = 0L
     private val scrollLog = ArrayDeque<String>()
@@ -86,7 +95,10 @@ class BlockerService : AccessibilityService() {
             } else {
                 syncForeground()
                 reconcile()
-                if (watching) Store.addSeconds(this@BlockerService, kind, 1)
+                if (watching) {
+                    Store.addSeconds(this@BlockerService, kind, 1)
+                    flushGesture(System.currentTimeMillis())
+                }
                 appKind?.let { Store.addSeconds(this@BlockerService, "app_$it", 1) }
                 updateOverlay()
             }
@@ -199,13 +211,15 @@ class BlockerService : AccessibilityService() {
         inReels = false
         watching = false
         lastVisitEndAt = now
-        lastIndex = -1
     }
 
     private fun startVisit(pkg: String, root: AccessibilityNodeInfo, now: Long) {
         val isIg = isInstagram(pkg)
         inReels = true
-        lastIndex = -1
+        if (now - lastVisitEndAt > 5000) {
+            maxIndex = -1; lastItemCount = -1
+            vpos = 0; vmax = 0; gestureDelta = 0
+        }
         visitStartAt = now
         lastReelsSeen = now
         kind = if (isIg) "reels" else "shorts"
@@ -238,34 +252,69 @@ class BlockerService : AccessibilityService() {
         Store.addCount(this, kind)
     }
 
-    /** Counts one reel per real page change of the reel pager. */
+    /**
+     * Counts a reel only when you reach one you haven't seen yet in this visit.
+     * Swiping back to a previous reel, and then forward over reels you already saw,
+     * does NOT count; only going past the furthest reel reached does.
+     */
     private fun countSwipe(event: AccessibilityEvent, now: Long) {
         val id = try { event.source?.viewIdResourceName ?: "" } catch (_: Exception) { "" }
         val cls = event.className?.toString() ?: ""
         val fromPager = pagerKeywords.any { id.contains(it) } || cls.contains("ViewPager")
         val idx = event.fromIndex
-        var counted = false
+        val n = event.itemCount
+        val dy = if (Build.VERSION.SDK_INT >= 28) event.scrollDeltaY else 0
+        var verdict = "ignored (not the reel pager)"
 
-        if (fromPager && now - lastCountAt > 500) {
+        if (fromPager) {
             if (idx >= 0) {
-                if (lastIndex == -1) {
-                    lastIndex = idx
-                    if (now - visitStartAt > 800) { countReel(now); counted = true }
-                } else if (idx != lastIndex) {
-                    lastIndex = idx
-                    countReel(now); counted = true
+                if (n in 0 until (lastItemCount - 1)) {
+                    // the whole list was replaced (refresh) -> start over without counting
+                    maxIndex = idx
+                    verdict = "list reset"
+                } else if (maxIndex == -1) {
+                    // first indexed event: just learn where we are (the first reel was
+                    // already counted when the visit started). Drag down = we're on idx+1.
+                    maxIndex = if (dy < 0) idx + 1 else idx
+                    verdict = "baseline max=$maxIndex"
+                } else if (idx > maxIndex) {
+                    maxIndex = idx
+                    countReel(now)
+                    verdict = "COUNTED new reel"
+                } else {
+                    verdict = "not counted: already seen (idx=$idx max=$maxIndex)"
                 }
+                if (n >= 0) lastItemCount = n
+            } else if (dy != 0) {
+                gestureDelta += dy
+                gestureAt = now
+                verdict = "gesture dy=$dy (sum=$gestureDelta)"
             } else if (now - lastCountAt > 1200) {
-                countReel(now); counted = true
-            }
+                countReel(now)
+                verdict = "COUNTED (no index info)"
+            } else verdict = "ignored (too soon)"
         }
 
-        if (now - lastLogAt > 300 || counted) {
+        if (now - lastLogAt > 300 || verdict.startsWith("COUNTED")) {
             lastLogAt = now
             scrollLog.addLast("id=${id.substringAfter(":id/")} cls=${cls.substringAfterLast('.')} " +
-                "from=$idx to=${event.toIndex} n=${event.itemCount} pager=$fromPager counted=$counted")
+                "from=$idx to=${event.toIndex} n=$n dy=$dy -> $verdict")
             while (scrollLog.size > 8) scrollLog.removeFirst()
             Store.setScrollLog(this, scrollLog.joinToString("\n"))
+        }
+    }
+
+    /** Fallback without page indexes: a swipe is a net move of ~half a screen; only forward past the furthest counts. */
+    private fun flushGesture(now: Long) {
+        if (gestureDelta == 0 || now - gestureAt < 400) return
+        val d = gestureDelta
+        gestureDelta = 0
+        if (Math.abs(d) < resources.displayMetrics.heightPixels * 0.45) return
+        if (d > 0) {
+            vpos++
+            if (vpos > vmax) { vmax = vpos; countReel(now) }
+        } else {
+            vpos--
         }
     }
 
