@@ -15,5 +15,5 @@ An Android app developed with the help of Claude AI.
 Not affiliated with Instagram, Meta or YouTube/Google. All processing happens on your device; nothing is sent anywhere.
 
 ## Links
-- GitHub: https://github.com/1sttwwh/Habit-Guard
+- GitHub: https://github.com/1sttwwh/
 - Instagram: https://www.instagram.com/1sttwwh/
